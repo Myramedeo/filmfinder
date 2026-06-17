@@ -86,19 +86,23 @@ def train_epoch(
 # ---------------------------------------------------------------------------
 
 def train(
-    epochs:      int   = 15,
+    epochs:      int   = 10,
     lr:          float = 1e-3,
     weight_decay:float = 1e-4,
-    batch_size:  int   = 1024,
+    batch_size:  int   = 4096,
     output_dim:  int   = 64,
-    dropout:     float = 0.2,
-    patience:    int   = 4,
+    dropout:     float = 0.3,
+    patience:    int   = 3,
+    dataset_name: str  = "ml-100k",
     k_values:    list  = [5, 10, 20],
     device_name: str   = "auto",
     save_dir:    Path  = CHECKPOINT_DIR,
 ) -> dict:
     """
     Full training run. Returns a results dict with final metrics.
+
+    Args:
+        dataset_name: "ml-100k" or "ml-25m" — which dataset to train on
     """
     # ── Device ────────────────────────────────────────────────────────────
     if device_name == "auto":
@@ -112,8 +116,8 @@ def train(
     print(f"Device: {device}")
 
     # ── Data ──────────────────────────────────────────────────────────────
-    print("\nBuilding dataset …")
-    ds = build_dataset()
+    print(f"\nBuilding dataset ({dataset_name}) …")
+    ds = build_dataset(dataset_name=dataset_name)
     train_loader, val_loader, test_loader = make_loaders(ds, batch_size=batch_size)
 
     # ── Model ─────────────────────────────────────────────────────────────
@@ -216,21 +220,25 @@ def train(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train two-tower recommender")
-    parser.add_argument("--epochs",      type=int,   default=15)
+    parser.add_argument("--epochs",      type=int,   default=10)
     parser.add_argument("--lr",          type=float, default=1e-3)
-    parser.add_argument("--batch-size",  type=int,   default=1024)
+    parser.add_argument("--weight-decay",type=float, default=1e-4)
+    parser.add_argument("--batch-size",  type=int,   default=4096)
     parser.add_argument("--output-dim",  type=int,   default=64)
-    parser.add_argument("--dropout",     type=float, default=0.2)
-    parser.add_argument("--patience",    type=int,   default=4)
+    parser.add_argument("--dropout",     type=float, default=0.3)
+    parser.add_argument("--patience",    type=int,   default=3)
+    parser.add_argument("--dataset",     type=str,   default="ml-100k", choices=["ml-100k", "ml-25m"])
     parser.add_argument("--device",      type=str,   default="auto")
     args = parser.parse_args()
 
     train(
         epochs=args.epochs,
         lr=args.lr,
+        weight_decay=args.weight_decay,
         batch_size=args.batch_size,
         output_dim=args.output_dim,
         dropout=args.dropout,
         patience=args.patience,
+        dataset_name=args.dataset,
         device_name=args.device,
     )

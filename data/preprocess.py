@@ -232,7 +232,8 @@ def binarise(
 # ---------------------------------------------------------------------------
 
 def build_dataset(
-    raw_dir: Path = RAW_DIR,
+    raw_dir: Path | None = None,
+    dataset_name: str = "ml-100k",
     val_frac: float = 0.10,
     test_frac: float = 0.10,
     task: Literal["binary", "regression"] = "binary",
@@ -255,8 +256,15 @@ def build_dataset(
       "n_items":    int,
       "n_genres":   int,
     }
+
+    Args:
+        raw_dir:      Override the raw data directory (default: auto-infer from dataset_name)
+        dataset_name: "ml-100k" or "ml-25m" — used to auto-construct raw_dir if raw_dir is None
+        val_frac, test_frac, task, label_threshold: standard preprocessing options
     """
-    print("Loading raw data …")
+    if raw_dir is None:
+        raw_dir = Path(__file__).parent / "raw" / dataset_name
+    print(f"Loading raw data from {raw_dir} …")
     ratings = load_ratings(raw_dir)
     movies  = load_movies(raw_dir)
     users   = load_users(raw_dir, ratings=ratings)

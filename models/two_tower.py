@@ -287,6 +287,7 @@ def build_model(dataset_dict: dict, **overrides) -> TwoTowerModel:
     cfg = TwoTowerConfig(
         n_users=dataset_dict["n_users"],
         n_items=dataset_dict["n_items"],
+        n_genres=dataset_dict["n_genres"],
         **overrides,
     )
     return TwoTowerModel(cfg)

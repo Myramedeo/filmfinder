@@ -57,9 +57,9 @@ Trained on MovieLens 100K (80K train / 10K val / 10K test, time-based split):
 ## Project Structure
 
 ```plaintext
-movie-recommender/
+filmfinder/
 ├── data/
-│   ├── download.py        # fetch MovieLens 100K
+│   ├── download.py        # fetches datasets
 │   ├── preprocess.py      # ID maps, features, time-based split
 │   ├── dataset.py         # PyTorch Dataset + DataLoaders
 │   └── tmdb.py            # optional poster/overview enrichment
@@ -86,10 +86,7 @@ movie-recommender/
 ## Quick Start
 
 ```bash
-# 1. Clone and install
-git clone https://github.com/YOUR_USERNAME/movie-recommender
-cd movie-recommender
-pip install torch==2.2.0+cpu -f https://download.pytorch.org/whl/torch_stable.html
+# 1. Install requirements
 pip install -r requirements.txt
 
 # 2. Download data and train

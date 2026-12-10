@@ -10,6 +10,8 @@ Usage:
 
 import argparse
 import io
+import ssl
+import certifi
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -30,11 +32,15 @@ def download_movielens(dest: Path = DEFAULT_DEST, force: bool = False) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     print(f"Downloading MovieLens 100K from {MOVIELENS_URL} …")
 
+    # Create an SSL context with the certifi CA bundle
+    ssl_context = ssl.create_default_context(cafile=certifi.where())
+
     req = urllib.request.Request(
         MOVIELENS_URL,
         headers={"User-Agent": "Mozilla/5.0 (compatible; movie-recommender-project)"},
     )
-    with urllib.request.urlopen(req) as resp:
+    
+    with urllib.request.urlopen(req, context=ssl_context) as resp:
         data = resp.read()
 
     with zipfile.ZipFile(io.BytesIO(data)) as zf:

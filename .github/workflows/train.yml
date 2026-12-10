@@ -34,16 +34,14 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.14
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.14"
           cache: pip
 
       - name: Install dependencies (CPU torch)
         run: |
-          pip install torch==2.2.0+cpu \
-            -f https://download.pytorch.org/whl/torch_stable.html
           pip install -r requirements.txt
 
       - name: Download MovieLens 100K

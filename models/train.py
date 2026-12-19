@@ -190,15 +190,23 @@ def train(
         user_features=ds["users"],
         device=device,
         k_values=k_values,
-        max_users=200,
+        max_users=None,
+        random_state=42,
     )
 
     test_auc = compute_auc(model, test_loader, device)
 
     print(f"\n{'─'*40}")
     print(f"  Test AUC   : {test_auc:.4f}")
-    for metric, val in sorted(ranking.items()):
-        print(f"  {metric:<10} : {val:.4f}")
+    for metric, val in ranking.items():
+        if metric.endswith("n_users"):
+            print(f"{metric:35s}: {val}")
+
+        elif metric.startswith("n_users"):
+            print(f"{metric:35s}: {val}")
+
+        else:
+            print(f"{metric:35s}: {val:.4f}")
     print(f"{'─'*40}")
 
     # Save results JSON alongside checkpoint

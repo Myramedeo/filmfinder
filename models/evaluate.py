@@ -96,8 +96,9 @@ def ranking_metrics(
     user_features: "pd.DataFrame",
     device: torch.device,
     k_values: list[int] = [5, 10, 20],
-    max_users: int | None = 200,   # cap for speed; set None for full eval
-) -> dict[str, float]:
+    max_users: int | None = None,
+    random_state: int = 42,
+) -> dict[str, float | int]:
     """
     Compute user-level Precision@K, Recall@K, NDCG@K.
 
@@ -156,17 +157,70 @@ def ranking_metrics(
     item_idx_list = item_features["item_idx"].values                          # np array
 
     # Collect user features for test users
-    test_users = list(test_pos.keys())
-    if max_users is not None:
-        test_users = test_users[:max_users]
+    test_users = np.array(list(test_pos.keys()), dtype=np.int64)
 
-    results: dict[str, list[float]] = {
-        f"P@{k}": [] for k in k_values
-    } | {
-        f"R@{k}": [] for k in k_values
-    } | {
-        f"NDCG@{k}": [] for k in k_values
-    }
+    if max_users is not None and len(test_users) > max_users:
+        rng = np.random.default_rng(random_state)
+        test_users = rng.choice(
+            test_users,
+            size=max_users,
+            replace=False,
+        )
+
+    test_users = test_users.tolist()
+    n_evaluated = len(test_users)
+
+    # Count training interactions per user
+    user_activity = train_interactions.groupby("user_idx").size()
+
+    # Build user feature lookup
+    user_feat_df = user_features.set_index("user_idx")
+
+    # Eligible users must have positive test interactions
+    eligible_users = np.array(
+        [
+            u for u in test_pos
+            if len(test_pos[u]) > 0 and u in user_feat_df.index
+        ],
+        dtype=np.int64,
+    )
+
+    n_eligible = len(eligible_users)
+
+    # Create activity cohorts using the full eligible population
+    activity_counts = pd.Series(
+        {
+            u: int(user_activity.get(u, 0))
+            for u in eligible_users
+        }
+    )
+
+    activity_ranks = activity_counts.rank(
+        method="first",
+        pct=True,
+    )
+
+    activity_cohorts = pd.cut(
+        activity_ranks,
+        bins=[0, 1/3, 2/3, 1],
+        labels=["low", "medium", "high"],
+        include_lowest=True,
+    )
+
+    # Random sampling, if requested
+    test_users = eligible_users.copy()
+
+    if max_users is not None and len(test_users) > max_users:
+        rng = np.random.default_rng(random_state)
+
+        test_users = rng.choice(
+            test_users,
+            size=max_users,
+            replace=False,
+        )
+
+    # Store individual user metrics
+    per_user_results = {}
 
     # Look up demographic features from the users DataFrame
     user_feat_df = user_features.set_index("user_idx")
@@ -226,12 +280,83 @@ def ranking_metrics(
         relevances = [1 if item in pos_items else 0 for item in ranked_items]
         n_pos = len(pos_items)
 
-        for k in k_values:
-            results[f"P@{k}"].append(_precision_at_k(relevances, k))
-            results[f"R@{k}"].append(_recall_at_k(relevances, k, n_pos))
-            results[f"NDCG@{k}"].append(_ndcg_at_k(relevances, k))
+        user_metrics = {}
 
-    return {metric: float(np.mean(vals)) for metric, vals in results.items() if vals}
+        for k in k_values:
+            user_metrics[f"P@{k}"] = _precision_at_k(relevances, k)
+            user_metrics[f"R@{k}"] = _recall_at_k(relevances, k, n_pos)
+            user_metrics[f"NDCG@{k}"] = _ndcg_at_k(relevances, k)
+
+        per_user_results[user_idx] = user_metrics
+
+    # Aggregate results across users and cohorts
+    results = {}
+
+    evaluated_users = list(per_user_results.keys())
+    n_evaluated = len(evaluated_users)
+
+    results["n_users_eligible"] = n_eligible
+    results["n_users_evaluated"] = n_evaluated
+
+    if n_evaluated == 0:
+        return results
+
+    # Overall metrics
+    for metric in per_user_results[evaluated_users[0]]:
+        results[metric] = float(
+            np.mean([
+                per_user_results[u][metric]
+                for u in evaluated_users
+            ])
+        )
+
+    # Activity cohort metrics
+    for cohort in ["low", "medium", "high"]:
+
+        cohort_users = [
+            u for u in evaluated_users
+            if activity_cohorts.loc[u] == cohort
+        ]
+
+        if not cohort_users:
+            continue
+
+        prefix = f"activity/{cohort}"
+
+        results[f"{prefix}/n_users"] = len(cohort_users)
+
+        for metric in per_user_results[cohort_users[0]]:
+            results[f"{prefix}/{metric}"] = float(
+                np.mean([
+                    per_user_results[u][metric]
+                    for u in cohort_users
+                ])
+            )
+
+    # Gender cohort metrics
+    for gender, label in [(1.0, "male"), (0.0, "female")]:
+
+        cohort_users = [
+            u for u in evaluated_users
+            if float(user_feat_df.loc[u, "gender_m"]) == gender
+        ]
+
+        if not cohort_users:
+            continue
+
+        prefix = f"gender/{label}"
+
+        results[f"{prefix}/n_users"] = len(cohort_users)
+
+        for metric in per_user_results[cohort_users[0]]:
+            results[f"{prefix}/{metric}"] = float(
+                np.mean([
+                    per_user_results[u][metric]
+                    for u in cohort_users
+                ])
+            )
+
+    return results
 
 
 # ---------------------------------------------------------------------------

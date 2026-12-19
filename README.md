@@ -1,6 +1,6 @@
-# Filmfinder - End-to-End ML Pipeline
+# Filmfinder - End-to-End ML Pipeline Study
 
-A production-style movie recommendation system built with PyTorch, FastAPI, and Streamlit. Trained on MovieLens 100K using a two-tower neural architecture, the same retrieval pattern used at YouTube, Pinterest, and Spotify.
+A study on ML and public datasets with a movie recommendation system built with PyTorch, FastAPI, and Streamlit. Trained on MovieLens datasets using a two-tower neural architecture, the same retrieval pattern used at YouTube, Pinterest, and Spotify.
 
 **[Live Demo (Pages)](https://myramedeo.github.io/filmfinder/)** · **[HuggingFace Space](https://huggingface.co/spaces/Myramedeo/filmfinder)** · **[API Docs](https://filmfinder-xv5p.onrender.com/docs)**
 
@@ -49,9 +49,9 @@ Trained on MovieLens 100K (80K train / 10K val / 10K test, time-based split):
 
 | Metric | Score |
 | --- | --- |
-| Test AUC | ~0.72 |
-| NDCG@10 | ~0.12 |
-| Precision@10 | ~0.08 |
+| Test AUC | ~0.71 |
+| NDCG@10 | ~0.15 |
+| Precision@10 | ~0.14 |
 | Inference latency | ~3 ms (CPU) |
 
 ## Project Structure

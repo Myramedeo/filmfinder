@@ -187,6 +187,7 @@ def train(
         test_interactions=ds["test"],
         train_interactions=ds["train"],
         item_features=ds["movies"],
+        user_features=ds["users"],
         device=device,
         k_values=k_values,
         max_users=200,

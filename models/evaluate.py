@@ -93,6 +93,7 @@ def ranking_metrics(
     test_interactions: "pd.DataFrame",
     train_interactions: "pd.DataFrame",
     item_features: "pd.DataFrame",
+    user_features: "pd.DataFrame",
     device: torch.device,
     k_values: list[int] = [5, 10, 20],
     max_users: int | None = 200,   # cap for speed; set None for full eval
@@ -114,6 +115,24 @@ def ranking_metrics(
         k_values:           list of K values to report
         max_users:          evaluate at most this many users (for speed)
     """
+    # Check user features contain required columns
+    required_user_cols = {
+        "user_idx",
+        "age_norm",
+        "gender_m",
+        "occ_idx",
+    }
+
+    missing_cols = required_user_cols - set(user_features.columns)
+
+    if missing_cols:
+        raise ValueError(
+            f"Missing required user feature columns: {missing_cols}"
+        )
+
+    if user_features["user_idx"].duplicated().any():
+        raise ValueError("Duplicate user_idx values in user_features.")
+    
     model.eval()
 
     # Build per-user look-ups
@@ -149,24 +168,38 @@ def ranking_metrics(
         f"NDCG@{k}": [] for k in k_values
     }
 
-    # We need user features; pull from test_interactions
-    user_feat_df = test_interactions.drop_duplicates("user_idx").set_index("user_idx")
+    # Look up demographic features from the users DataFrame
+    user_feat_df = user_features.set_index("user_idx")
 
     for user_idx in test_users:
         if user_idx not in test_pos or len(test_pos[user_idx]) == 0:
             continue
 
-        # Build user batch (single user, repeated for vectorised tower call)
-        row = user_feat_df.loc[user_idx] if user_idx in user_feat_df.index else None
-        if row is None:
+        # Skip users not in the user features DataFrame (shouldn't happen)
+        if user_idx not in user_feat_df.index:
             continue
 
+        # Build user batch (single user, repeated for vectorised tower call)
+        row = user_feat_df.loc[user_idx]
+
         user_batch = {
-            "user_idx": torch.tensor([user_idx],          dtype=torch.long).to(device),
-            "occ_idx":  torch.tensor([int(row.get("occ_idx", 0))], dtype=torch.long).to(device),
-            "age_norm": torch.tensor([float(row.get("age_norm", 0.5))], dtype=torch.float32).to(device),
-            "gender_m": torch.tensor([float(row.get("gender_m", 0.5))], dtype=torch.float32).to(device),
+            "user_idx": torch.tensor(
+                [user_idx], dtype=torch.long
+            ).to(device),
+
+            "occ_idx": torch.tensor(
+                [int(row["occ_idx"])], dtype=torch.long
+            ).to(device),
+
+            "age_norm": torch.tensor(
+                [float(row["age_norm"])], dtype=torch.float32
+            ).to(device),
+
+            "gender_m": torch.tensor(
+                [float(row["gender_m"])], dtype=torch.float32
+            ).to(device),
         }
+        
         user_vec = model.user_tower(
             user_batch["user_idx"],
             user_batch["occ_idx"],

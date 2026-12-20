@@ -32,6 +32,7 @@ import pandas as pd
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
+from sklearn.metrics import roc_auc_score
 
 
 # ---------------------------------------------------------------------------
@@ -39,17 +40,16 @@ from torch.utils.data import DataLoader
 # ---------------------------------------------------------------------------
 
 def binary_auc(labels: np.ndarray, scores: np.ndarray) -> float:
-    """Approximate AUC via the Wilcoxon-Mann-Whitney statistic."""
-    pos_mask = labels == 1
-    neg_mask = labels == 0
-    if pos_mask.sum() == 0 or neg_mask.sum() == 0:
+    """Calculate binary ROC-AUC using scikit-learn."""
+
+    labels = np.asarray(labels).ravel()
+    scores = np.asarray(scores).ravel()
+
+    # AUC is undefined when only one class is present
+    if np.unique(labels).size < 2:
         return float("nan")
-    pos_scores = scores[pos_mask]
-    neg_scores = scores[neg_mask]
-    # Vectorised: count (pos > neg) + 0.5 * (pos == neg)
-    diff = pos_scores[:, None] - neg_scores[None, :]
-    auc = (diff > 0).sum() + 0.5 * (diff == 0).sum()
-    return float(auc) / (pos_mask.sum() * neg_mask.sum())
+
+    return float(roc_auc_score(labels, scores))
 
 
 # ---------------------------------------------------------------------------
@@ -364,19 +364,23 @@ def ranking_metrics(
 # ---------------------------------------------------------------------------
 
 @torch.no_grad()
-def compute_auc(
-    model: torch.nn.Module,
-    loader: DataLoader,
-    device: torch.device,
-) -> float:
+def compute_auc(model: torch.nn.Module, loader: DataLoader, device: torch.device,) -> float:
+    """Compute binary AUC over a DataLoader of interactions."""
+
     model.eval()
     all_labels, all_scores = [], []
+
     for batch in loader:
         batch = {k: v.to(device) for k, v in batch.items()}
         preds = model(batch)
+
         all_labels.append(batch["label"].cpu().numpy())
         all_scores.append(preds.cpu().numpy())
-    return binary_auc(
-        np.concatenate(all_labels),
-        np.concatenate(all_scores),
-    )
+
+    if not all_labels or not all_scores:
+        return float("nan")
+
+    labels = np.concatenate(all_labels).ravel()
+    scores = np.concatenate(all_scores).ravel()
+    
+    return binary_auc(labels, scores)

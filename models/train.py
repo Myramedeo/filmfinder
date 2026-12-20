@@ -131,12 +131,15 @@ def train(
     save_dir.mkdir(parents=True, exist_ok=True)
     best_path = save_dir / "best_model.pt"
 
+    best_epoch = 0
     best_val_auc = 0.0
     patience_counter = 0
     history: list[dict] = []
 
     print(f"\n{'Epoch':>6}  {'Train Loss':>11}  {'Val AUC':>9}  {'Time':>7}  {'LR':>10}")
     print("─" * 56)
+
+    training_start = time.time()
 
     for epoch in range(1, epochs + 1):
         t0 = time.time()
@@ -156,6 +159,7 @@ def train(
         # ── Checkpoint best model ─────────────────────────────────────────
         if val_auc > best_val_auc:
             best_val_auc = val_auc
+            best_epoch = epoch
             patience_counter = 0
             torch.save(
                 {
@@ -174,6 +178,8 @@ def train(
             if patience_counter >= patience:
                 print(f"\nEarly stopping at epoch {epoch} (no improvement for {patience} epochs).")
                 break
+
+    total_training_time = time.time() - training_start
 
     print(f"\nBest val AUC: {best_val_auc:.4f}  (saved to {best_path})")
 
@@ -196,27 +202,154 @@ def train(
 
     test_auc = compute_auc(model, test_loader, device)
 
-    print(f"\n{'─'*40}")
-    print(f"  Test AUC   : {test_auc:.4f}")
-    for metric, val in ranking.items():
-        if metric.endswith("n_users"):
-            print(f"{metric:35s}: {val}")
-
-        elif metric.startswith("n_users"):
-            print(f"{metric:35s}: {val}")
-
-        else:
-            print(f"{metric:35s}: {val:.4f}")
-    print(f"{'─'*40}")
+    # ── Print evaluation report ─────────────────────────────────────────
+    print_evaluation_report(
+        test_auc=test_auc,
+        ranking=ranking,
+        best_epoch=ckpt["epoch"],
+        k_values=k_values,
+        elapsed_time=total_training_time,
+    )
 
     # Save results JSON alongside checkpoint
-    results = {"test_auc": test_auc, **ranking, "history": history}
+    results = {
+        "best_epoch": ckpt["epoch"],
+        "best_val_auc": best_val_auc,
+        "test_auc": test_auc,
+        "evaluation_config": {
+            "k_values": k_values,
+            "max_users": None,
+            "random_state": 42,
+        },
+        **ranking,
+        "history": history,
+    }
+
     results_path = save_dir / "results.json"
     with open(results_path, "w") as f:
         json.dump(results, f, indent=2)
     print(f"\nResults saved to {results_path}")
 
     return results
+
+# ---------------------------------------------------------------------------
+# Evaluation report
+# ---------------------------------------------------------------------------
+
+def print_evaluation_report(
+    test_auc: float,
+    ranking: dict[str, float | int],
+    best_epoch: int,
+    k_values: list[int] = [5, 10, 20],
+    elapsed_time: float | None = None,
+) -> None:
+    """Print a structured summary of model evaluation."""
+
+    width = 68
+
+    def section(title: str):
+        print(f"\n{'=' * width}")
+        print(f"  {title}")
+        print(f"{'=' * width}")
+
+    # ── Model summary ─────────────────────────────────────────────
+    section("MODEL EVALUATION SUMMARY")
+
+    print(f"  Best epoch       : {best_epoch}")
+    print(f"  Test AUC         : {test_auc:.4f}")
+
+    if elapsed_time is not None:
+        print(f"  Training time    : {elapsed_time:.1f}s")
+
+    # ── Evaluation coverage ───────────────────────────────────────
+    section("EVALUATION COVERAGE")
+
+    eligible = ranking.get("n_users_eligible", 0)
+    evaluated = ranking.get("n_users_evaluated", 0)
+
+    print(f"  Eligible users   : {eligible:,}")
+    print(f"  Evaluated users  : {evaluated:,}")
+
+    if eligible:
+        coverage = evaluated / eligible * 100
+        print(f"  Coverage         : {coverage:.1f}%")
+
+    # ── Overall ranking metrics ───────────────────────────────────
+    section("OVERALL RANKING METRICS")
+
+    print(f"  {'Metric':<12}", end="")
+    for k in k_values:
+        print(f"{'@' + str(k):>12}", end="")
+    print()
+
+    print(f"  {'-' * 48}")
+
+    for metric in ["P", "R", "NDCG"]:
+        print(f"  {metric:<12}", end="")
+
+        for k in k_values:
+            value = ranking.get(f"{metric}@{k}")
+            formatted = f"{value:.4f}" if value is not None else "N/A"
+            print(f"{formatted:>12}", end="")
+
+        print()
+
+    # ── Cohort analysis ───────────────────────────────────────────
+    for cohort_type, title in [
+        ("activity", "USER ACTIVITY COHORTS"),
+        ("gender", "GENDER COHORTS"),
+    ]:
+        section(title)
+
+        cohort_names = (
+            ["low", "medium", "high"]
+            if cohort_type == "activity"
+            else ["male", "female"]
+        )
+
+        print(
+            f"  {'Cohort':<12}"
+            f"{'Users':>9}"
+            f"{'P@10':>12}"
+            f"{'R@10':>12}"
+            f"{'NDCG@10':>12}"
+        )
+        print(f"  {'-' * 57}")
+
+        found = False
+
+        for cohort in cohort_names:
+            prefix = f"{cohort_type}/{cohort}"
+
+            n = ranking.get(f"{prefix}/n_users")
+
+            if n is None:
+                continue
+
+            found = True
+
+            values = [
+                ranking.get(f"{prefix}/{metric}@10")
+                for metric in ["P", "R", "NDCG"]
+            ]
+
+            formatted = [
+                f"{v:.4f}" if v is not None else "N/A"
+                for v in values
+            ]
+
+            print(
+                f"  {cohort:<12}"
+                f"{n:>9,}"
+                f"{formatted[0]:>12}"
+                f"{formatted[1]:>12}"
+                f"{formatted[2]:>12}"
+            )
+
+        if not found:
+            print("  No cohort metrics available.")
+
+    print(f"\n{'=' * width}\n")
 
 
 # ---------------------------------------------------------------------------

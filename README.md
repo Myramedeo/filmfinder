@@ -50,8 +50,8 @@ Trained on MovieLens 100K (80K train / 10K val / 10K test, time-based split):
 | Metric | Score |
 | --- | --- |
 | Test AUC | ~0.71 |
-| NDCG@10 | ~0.14 |
-| Precision@10 | ~0.13 |
+| NDCG@10 | ~0.17 |
+| Precision@10 | ~0.15 |
 | Inference latency | ~3 ms (CPU) |
 
 ## Project Structure

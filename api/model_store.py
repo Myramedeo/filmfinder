@@ -146,6 +146,10 @@ class ModelStore:
         with torch.no_grad():
             vecs = self._model.item_tower(item_idx, genre_vecs, year_norms)  # (N, D)
 
+        # Store item biases and global bias for scoring 
+        self._item_bias = self._model.item_bias[item_idx].detach().cpu().numpy()
+        self._global_bias = float(self._model.global_bias.item())
+
         return vecs.cpu(), movies["item_idx"].values  # return np array of real movie IDs
 
     # ------------------------------------------------------------------
@@ -178,6 +182,9 @@ class ModelStore:
                 batch["age_norm"], batch["gender_m"],
             )  # (1, D)
 
+    def _user_bias_by_id(self, user_id: int) -> float:
+        return float(self._model.user_bias[self._user2idx[user_id]].item())
+
     def _encode_cold_start(self, liked_movie_ids: list[int]) -> torch.Tensor:
         """
         Approximate user vector by averaging the item vectors of liked movies.
@@ -202,9 +209,18 @@ class ModelStore:
         user_vec: torch.Tensor,               # (1, D)
         exclude_item_ids: set[int] | None,
         top_k: int,
+        user_bias: float = 0.0,
+        apply_bias: bool = True,
     ) -> list[ScoredItem]:
         """Dot-product retrieval against the pre-built item index."""
-        scores = (user_vec @ self._item_vecs.T).squeeze(0).numpy()  # (n_items,)
+        cosine = (user_vec @ self._item_vecs.T).squeeze(0).numpy()  # (n_items,)
+
+        if apply_bias:
+            temperature = float(self._model.temperature.item())
+            logits = cosine / temperature + self._item_bias + user_bias + self._global_bias
+            scores = 1.0 / (1.0 + np.exp(-logits))
+        else:
+            scores = (cosine + 1.0) / 2.0
 
         # Build exclusion mask
         if exclude_item_ids:
@@ -235,9 +251,7 @@ class ModelStore:
         else:
             title, year, genres, poster_url, overview = f"Movie {movie_id}", 0, [], None, None
 
-        # Cosine sim is in [-1, 1]; shift to [0, 1] for the API consumer
-        normalised_score = float((score + 1.0) / 2.0)
-        return ScoredItem(movie_id, title, year, genres, normalised_score, poster_url, overview)
+        return ScoredItem(movie_id, title, year, genres, float(score), poster_url, overview)
 
     # ------------------------------------------------------------------
     # Public inference API
@@ -266,17 +280,19 @@ class ModelStore:
             rated = self._ds["train"][self._ds["train"]["user_idx"] == u_idx]["item_idx"]
             exclude = {int(self._idx2item[i]) for i in rated if i in self._idx2item}
 
-        # Encode
+        # Encode user vector and bias depending on whether we have a known user or cold-start
         if user_id is not None and user_id in self._user2idx:
             user_vec = self._encode_user_by_id(user_id)
+            user_bias = self._user_bias_by_id(user_id)
             mode = "known_user"
         elif liked_movie_ids:
             user_vec = self._encode_cold_start(liked_movie_ids)
+            user_bias = 0.0
             mode = "cold_start"
         else:
             raise ValueError("Cannot encode user: unknown user_id and no liked_movie_ids")
 
-        results = self._scores_for_user_vec(user_vec, exclude, top_k)
+        results = self._scores_for_user_vec(user_vec, exclude, top_k, user_bias=user_bias)
         return results, mode
 
     def similar(
@@ -293,8 +309,10 @@ class ModelStore:
             raise KeyError(f"movie_id {movie_id} not in index")
 
         seed_vec = self._item_vecs[row].unsqueeze(0)  # (1, D)
-        # Exclude the seed itself
-        return self._scores_for_user_vec(seed_vec, exclude_item_ids={movie_id}, top_k=top_k)
+        # Exclude the seed itself; similarity stays pure cosine without popularity bias
+        return self._scores_for_user_vec(
+            seed_vec, exclude_item_ids={movie_id}, top_k=top_k, apply_bias=False
+        )
 
     def get_movie(self, movie_id: int) -> ScoredItem | None:
         """Look up a single movie by ID (score field will be 0.0)."""

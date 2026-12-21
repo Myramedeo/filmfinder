@@ -22,7 +22,7 @@ class MovieOut(BaseModel):
     title:      str           = Field(..., description="Movie title including release year")
     year:       int           = Field(..., description="Release year (0 = unknown)")
     genres:     list[str]     = Field(..., description="Genre tags for this movie")
-    score:      float         = Field(..., description="Cosine similarity score in [0, 1]")
+    score:      float         = Field(..., description="Recommendation or similarity score in [0, 1]")
     poster_url: str | None    = Field(None, description="TMDB poster URL (if enriched)")
     overview:   str | None    = Field(None, description="TMDB plot overview (if enriched)")
 

@@ -208,6 +208,10 @@ class TwoTowerModel(nn.Module):
         self.item_tower = ItemTower(cfg)
         # Learnable temperature parameter (log-scale for numerical stability)
         self.log_temp = nn.Parameter(torch.tensor(0.0))  # exp(0) = 1.0
+        # Bias terms: logit = cos_sim / temperature + user_bias + item_bias + global_bias
+        self.item_bias   = nn.Parameter(torch.zeros(cfg.n_items))
+        self.user_bias   = nn.Parameter(torch.zeros(cfg.n_users))
+        self.global_bias = nn.Parameter(torch.zeros(1))
 
     @property
     def temperature(self) -> torch.Tensor:
@@ -233,7 +237,12 @@ class TwoTowerModel(nn.Module):
         )
         # Cosine similarity is already bounded [-1, 1] because both vecs are L2-normalised
         cos_sim = (user_vec * item_vec).sum(dim=1)      # (B,)
-        logits  = cos_sim / self.temperature            # scale
+        logits  = (
+            cos_sim / self.temperature
+            + self.user_bias[batch["user_idx"]]
+            + self.item_bias[batch["item_idx"]]
+            + self.global_bias
+        )
         return torch.sigmoid(logits)                    # → (0, 1)
 
     # ------------------------------------------------------------------

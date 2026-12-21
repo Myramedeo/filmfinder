@@ -156,6 +156,12 @@ def ranking_metrics(
     item_vecs = model.item_tower(all_item_idx, all_genre_vec, all_year_norm)  # (n_items, D)
     item_idx_list = item_features["item_idx"].values                          # np array
 
+    # Determine if the model has learned biases (item, user, global)
+    has_bias = hasattr(model, "item_bias") and hasattr(model, "user_bias") and hasattr(model, "global_bias")
+    item_bias = model.item_bias[all_item_idx] if has_bias else None
+    global_bias = model.global_bias if has_bias else None
+    temperature = model.temperature if hasattr(model, "temperature") else 1.0
+
     # Collect user features for test users
     test_users = np.array(list(test_pos.keys()), dtype=np.int64)
 
@@ -261,8 +267,15 @@ def ranking_metrics(
             user_batch["gender_m"],
         )  # (1, D)
 
-        # Cosine similarity against all items
+        # Cosine similarity against all items, plus learned biases when present
         scores = (user_vec @ item_vecs.T).squeeze(0)          # (n_items,)
+        if has_bias:
+            scores = (
+                scores / temperature
+                + item_bias
+                + model.user_bias[user_batch["user_idx"]].squeeze(0)
+                + global_bias.squeeze(0)
+            )
         scores_np = scores.cpu().numpy()
 
         # Filter out training items

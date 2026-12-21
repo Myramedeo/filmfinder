@@ -49,9 +49,9 @@ Trained on MovieLens 100K (80K train / 10K val / 10K test, time-based split):
 
 | Metric | Score |
 | --- | --- |
-| Test AUC | ~0.71 |
-| NDCG@10 | ~0.15 |
-| Precision@10 | ~0.14 |
+| Test AUC | ~0.72 |
+| NDCG@10 | ~0.19 |
+| Precision@10 | ~0.18 |
 | Inference latency | ~3 ms (CPU) |
 
 ## Project Structure
@@ -133,7 +133,7 @@ Open `http://localhost:8000/docs` for the interactive Swagger UI.
 
 ## Model Design Notes
 
-**Two-tower model:** The user and item towers produce embeddings in a shared vector space. At inference, all item vectors are pre-computed once and stored in a `(n_items × 64)` matrix. Each recommendation request is then a single user-tower forward pass plus a dot-product (~3 ms on CPU). This is the same retrieval pattern used in production systems before an ANN index (FAISS, ScaNN) replaces the brute-force dot product.
+**Two-tower model:** The user and item towers produce embeddings in a shared vector space. At inference, all item vectors are pre-computed once and stored in a `(n_items × 64)` matrix. Each recommendation request is then a single user-tower forward pass plus a dot-product (~3 ms on CPU), with learned per-user and per-item biases added to the logit before the sigmoid. This is the same retrieval pattern used in production systems before an ANN index (FAISS, ScaNN) replaces the brute-force dot product.
 
 **Cold start via embedding averaging:** When no `user_id` is provided, the API averages the item vectors of the supplied liked movies and L2-normalises the result. This works because both towers are trained in the same metric space, so the average is a valid query vector.
 

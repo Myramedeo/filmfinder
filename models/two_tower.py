@@ -217,13 +217,8 @@ class TwoTowerModel(nn.Module):
     def temperature(self) -> torch.Tensor:
         return self.log_temp.exp().clamp(min=0.01, max=10.0)
 
-    def forward(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
-        """
-        Args:
-            batch: dict from MovieLensDataset.__getitem__ (see dataset.py)
-        Returns:
-            logits: (B,) float32 — predicted probability of interaction
-        """
+    def forward_logits(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Raw (pre-sigmoid) logits for a batch of (user, item) pairs."""
         user_vec = self.user_tower(
             batch["user_idx"],
             batch["occ_idx"],
@@ -237,13 +232,21 @@ class TwoTowerModel(nn.Module):
         )
         # Cosine similarity is already bounded [-1, 1] because both vecs are L2-normalised
         cos_sim = (user_vec * item_vec).sum(dim=1)      # (B,)
-        logits  = (
+        return (
             cos_sim / self.temperature
             + self.user_bias[batch["user_idx"]]
             + self.item_bias[batch["item_idx"]]
             + self.global_bias
         )
-        return torch.sigmoid(logits)                    # → (0, 1)
+
+    def forward(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+        """
+        Args:
+            batch: dict from MovieLensDataset.__getitem__ (see dataset.py)
+        Returns:
+            logits: (B,) float32 — predicted probability of interaction
+        """
+        return torch.sigmoid(self.forward_logits(batch))  # → (0, 1)
 
     # ------------------------------------------------------------------
     # Encoder helpers for inference / retrieval index building

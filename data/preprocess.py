@@ -112,13 +112,17 @@ def load_users(raw_dir: Path = RAW_DIR) -> pd.DataFrame:
 # ID mapping helpers
 # ---------------------------------------------------------------------------
 
-def build_id_maps(ratings: pd.DataFrame) -> tuple[dict, dict, dict, dict]:
+def build_id_maps(
+    ratings: pd.DataFrame,
+    item_ratings: pd.DataFrame | None = None,
+) -> tuple[dict, dict, dict, dict]:
     """
     Return (user2idx, idx2user, item2idx, idx2item) for all IDs seen in ratings.
+    If item_ratings is given, item IDs are taken from that frame instead (e.g. train only).
     Indices are contiguous integers starting at 0.
     """
     users = sorted(ratings["user_id"].unique())
-    items = sorted(ratings["item_id"].unique())
+    items = sorted((item_ratings if item_ratings is not None else ratings)["item_id"].unique())
     user2idx = {u: i for i, u in enumerate(users)}
     item2idx = {m: i for i, m in enumerate(items)}
     idx2user = {i: u for u, i in user2idx.items()}
@@ -206,16 +210,23 @@ def build_dataset(
     movies  = load_movies(raw_dir)
     users   = load_users(raw_dir)
 
-    print("Building ID maps …")
-    user2idx, idx2user, item2idx, idx2item = build_id_maps(ratings)
-
-    # Map original IDs → contiguous indices in the ratings frame
-    ratings["user_idx"] = ratings["user_id"].map(user2idx)
-    ratings["item_idx"] = ratings["item_id"].map(item2idx)
     ratings = binarise(ratings, threshold=label_threshold, task=task)
 
     print("Splitting train / val / test …")
-    train, val, test = time_split(ratings, val_frac=val_frac, test_frac=test_frac)
+    train_raw, val_raw, test_raw = time_split(ratings, val_frac=val_frac, test_frac=test_frac)
+
+    print("Building ID maps from train items …")
+    user2idx, idx2user, item2idx, idx2item = build_id_maps(ratings, item_ratings=train_raw)
+
+    train, val, test = train_raw.copy(), val_raw.copy(), test_raw.copy()
+    for frame in (train, val, test):
+        frame["user_idx"] = frame["user_id"].map(user2idx)
+        frame["item_idx"] = frame["item_id"].map(item2idx)
+        frame.dropna(subset=["user_idx", "item_idx"], inplace=True)
+        frame["user_idx"] = frame["user_idx"].astype(int)
+        frame["item_idx"] = frame["item_idx"].astype(int)
+
+    n_test_unmapped = len(test_raw) - len(test)
 
     # Attach contiguous indices to look-up tables too
     movies["item_idx"] = movies["item_id"].map(item2idx)
@@ -238,7 +249,7 @@ def build_dataset(
         f"  items  : {stats['n_items']:,}\n"
         f"  train  : {len(train):,} interactions\n"
         f"  val    : {len(val):,} interactions\n"
-        f"  test   : {len(test):,} interactions\n"
+        f"  test   : {len(test):,} interactions  ({n_test_unmapped} dropped: item not in train)\n"
         f"  task   : {task}  (threshold={label_threshold})\n"
         f"  pos %  : {train['label'].mean():.1%} of train are positive\n"
     )

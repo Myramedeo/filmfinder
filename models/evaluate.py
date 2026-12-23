@@ -98,23 +98,27 @@ def ranking_metrics(
     k_values: list[int] = [5, 10, 20],
     max_users: int | None = None,
     random_state: int = 42,
+    exclude_interactions: "pd.DataFrame | None" = None,
 ) -> dict[str, float | int]:
     """
     Compute user-level Precision@K, Recall@K, NDCG@K.
 
     For each test user:
       - Positive items  = items rated ≥ threshold in test set
-      - Candidate items = all items NOT seen in training (to avoid trivial recall)
+      - Candidate items = all items NOT seen in training (and, at test time,
+                          not seen in validation either, since that is known history)
       - Score each candidate with the model, rank, evaluate top-K
 
     Args:
-        model:              trained TwoTowerModel
-        test_interactions:  DataFrame with columns [user_idx, item_idx, label]
-        train_interactions: DataFrame with columns [user_idx, item_idx, label]
-        item_features:      movies DataFrame from build_dataset()
-        device:             torch device
-        k_values:           list of K values to report
-        max_users:          evaluate at most this many users (for speed)
+        model:               trained TwoTowerModel
+        test_interactions:   DataFrame with columns [user_idx, item_idx, label]
+        train_interactions:  DataFrame with columns [user_idx, item_idx, label]
+        item_features:       movies DataFrame from build_dataset()
+        device:              torch device
+        k_values:            list of K values to report
+        max_users:           evaluate at most this many users (for speed)
+        exclude_interactions: optional additional history frame (e.g. validation set)
+                              whose items are removed from candidates
     """
     # Check user features contain required columns
     required_user_cols = {
@@ -140,6 +144,11 @@ def ranking_metrics(
     train_seen: dict[int, set[int]] = defaultdict(set)
     for row in train_interactions.itertuples():
         train_seen[row.user_idx].add(row.item_idx)
+
+    extra_seen: dict[int, set[int]] = defaultdict(set)
+    if exclude_interactions is not None:
+        for row in exclude_interactions.itertuples():
+            extra_seen[row.user_idx].add(row.item_idx)
 
     test_pos: dict[int, set[int]] = defaultdict(set)
     for row in test_interactions.itertuples():
@@ -278,8 +287,8 @@ def ranking_metrics(
             )
         scores_np = scores.cpu().numpy()
 
-        # Filter out training items
-        seen = train_seen.get(user_idx, set())
+        # Filter out training (and optional validation) items
+        seen = train_seen.get(user_idx, set()) | extra_seen.get(user_idx, set())
         mask = np.array([idx not in seen for idx in item_idx_list], dtype=bool)
         candidate_items = item_idx_list[mask]
         candidate_scores = scores_np[mask]

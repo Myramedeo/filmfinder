@@ -353,6 +353,7 @@ def train(
         k_values=k_values,
         max_users=None,
         random_state=42,
+        exclude_interactions=ds["val"],
     )
 
     test_auc = compute_auc(model, test_loader, device)

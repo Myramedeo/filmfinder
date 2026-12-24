@@ -285,7 +285,9 @@ def train(
                 max_users=None,
                 random_state=42,
             )
-            val_ndcg10 = float(val_ranking.get("NDCG@10", 0.0))
+            val_ndcg10 = float(
+                val_ranking.get("warm/NDCG@10", val_ranking.get("NDCG@10", 0.0))
+            )
             selection_metric = val_ndcg10
         else:
             val_ndcg10 = None
@@ -431,8 +433,22 @@ def print_evaluation_report(
         coverage = evaluated / eligible * 100
         print(f"  Coverage         : {coverage:.1f}%")
 
+    # ── Headline personalisation metric (warm users) ──────────────
+    section("HEADLINE PERSONALISATION METRIC (WARM USERS)")
+
+    warm_n = ranking.get("warm/n_users", 0)
+    cold_n = ranking.get("cold/n_users", 0)
+    warm_ndcg = ranking.get("warm/NDCG@10")
+    cold_ndcg = ranking.get("cold/NDCG@10")
+
+    warm_str = f"{warm_ndcg:.4f}" if warm_ndcg is not None else "N/A"
+    cold_str = f"{cold_ndcg:.4f}" if cold_ndcg is not None else "N/A"
+    print(f"  Warm users (train history) : {warm_n:,}  NDCG@10 = {warm_str}")
+    print(f"  Cold users (no history)    : {cold_n:,}  NDCG@10 = {cold_str}")
+    print("  Note: cold users have untrained embeddings; their scores reflect item priors.")
+
     # ── Overall ranking metrics ───────────────────────────────────
-    section("OVERALL RANKING METRICS")
+    section("OVERALL RANKING METRICS (ALL EVALUATED USERS)")
 
     print(f"  {'Metric':<12}", end="")
     for k in k_values:

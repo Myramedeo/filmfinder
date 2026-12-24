@@ -359,6 +359,34 @@ def ranking_metrics(
                 ])
             )
 
+    # Warm (has training history) vs cold (no training history) segments.
+    # Warm users are the headline personalisation population: cold users have
+    # untrained user embeddings, so their scores are dominated by item priors.
+    for segment, is_warm in [("warm", True), ("cold", False)]:
+        segment_users = [
+            u for u in evaluated_users
+            if (activity_cohorts.loc[u] != "no_history") == is_warm
+        ]
+
+        if not segment_users:
+            continue
+
+        prefix = f"{segment}"
+        results[f"{prefix}/n_users"] = len(segment_users)
+
+        for metric in per_user_results[segment_users[0]]:
+            results[f"{prefix}/{metric}"] = float(
+                np.mean([
+                    per_user_results[u][metric]
+                    for u in segment_users
+                ])
+            )
+
+    # Explicit headline personalisation metric (warm users only)
+    results["headline_metric"] = "warm/NDCG@10"
+    if "warm/NDCG@10" in results:
+        results["headline_NDCG@10"] = results["warm/NDCG@10"]
+
     # Gender cohort metrics
     for gender, label in [(1.0, "male"), (0.0, "female")]:
 

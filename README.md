@@ -49,10 +49,12 @@ Trained on MovieLens 100K (80K train / 10K val / 10K test, time-based split):
 
 | Metric | Score |
 | --- | --- |
+| NDCG@10 (warm users) | ~0.15 |
+| NDCG@10 (cold users) | ~0.31 |
 | Test AUC | ~0.72 |
-| NDCG@10 | ~0.19 |
-| Precision@10 | ~0.18 |
 | Inference latency | ~3 ms (CPU) |
+
+**Evaluation protocol:** per-user ranking metrics are reported in three segments. The main personalisation metric is **NDCG@10 on warm users only** (users with at least one training interaction). Cold users (no training history, whose user embeddings are untrained and whose rankings are dominated by item priors) are reported separately, as is the all-users aggregate. Users with no training history are also split out as the `activity/no_history` cohort. Test candidates exclude both training and validation history.
 
 ## Project Structure
 

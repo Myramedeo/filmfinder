@@ -210,12 +210,16 @@ def ranking_metrics(
         }
     )
 
-    activity_ranks = activity_counts.rank(
-        method="first",
+    # Users with zero training interactions (unseen/untrained user embeddings) are
+    # reported separately; low/medium/high are terciles of the remaining users.
+    activity_cohorts = pd.Series("no_history", index=activity_counts.index, dtype=object)
+    active_mask = activity_counts > 0
+    activity_ranks = activity_counts[active_mask].rank(
+        method="average",
         pct=True,
     )
 
-    activity_cohorts = pd.cut(
+    activity_cohorts[active_mask] = pd.cut(
         activity_ranks,
         bins=[0, 1/3, 2/3, 1],
         labels=["low", "medium", "high"],
@@ -333,7 +337,7 @@ def ranking_metrics(
         )
 
     # Activity cohort metrics
-    for cohort in ["low", "medium", "high"]:
+    for cohort in ["no_history", "low", "medium", "high"]:
 
         cohort_users = [
             u for u in evaluated_users

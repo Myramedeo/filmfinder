@@ -459,7 +459,7 @@ def print_evaluation_report(
         section(title)
 
         cohort_names = (
-            ["low", "medium", "high"]
+            ["no_history", "low", "medium", "high"]
             if cohort_type == "activity"
             else ["male", "female"]
         )

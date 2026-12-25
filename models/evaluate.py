@@ -171,20 +171,6 @@ def ranking_metrics(
     global_bias = model.global_bias if has_bias else None
     temperature = model.temperature if hasattr(model, "temperature") else 1.0
 
-    # Collect user features for test users
-    test_users = np.array(list(test_pos.keys()), dtype=np.int64)
-
-    if max_users is not None and len(test_users) > max_users:
-        rng = np.random.default_rng(random_state)
-        test_users = rng.choice(
-            test_users,
-            size=max_users,
-            replace=False,
-        )
-
-    test_users = test_users.tolist()
-    n_evaluated = len(test_users)
-
     # Count training interactions per user
     user_activity = train_interactions.groupby("user_idx").size()
 

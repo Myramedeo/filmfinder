@@ -219,3 +219,7 @@ __marimo__/
 
 # Data
 data/raw/
+
+# Optuna study storage
+optuna_filmfinder.db
+models/checkpoints/optuna_*.db

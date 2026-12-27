@@ -56,6 +56,20 @@ Trained on MovieLens 100K (80K train / 10K val / 10K test, time-based split):
 
 **Evaluation protocol:** per-user ranking metrics are reported in three segments. The main personalisation metric is **NDCG@10 on warm users only** (users with at least one training interaction). Cold users (no training history, whose user embeddings are untrained and whose rankings are dominated by item priors) are reported separately, as is the all-users aggregate. Users with no training history are also split out as the `activity/no_history` cohort. Test candidates exclude both training and validation history.
 
+## Hyper-parameter Tuning
+
+`models/tune.py` runs an Optuna study (TPE sampler + MedianPruner) optimising **validation `warm/NDCG@10`** — the same selection metric used during training. The test split is never touched during the search.
+
+```bash
+# search
+python -m models.tune --n-trials 60 --max-epochs 20
+
+# after the search: retrain the best config and evaluate on the test split
+python -m models.tune --retrain-best
+```
+
+The study is persisted to `models/checkpoints/optuna_filmfinder.db` (SQLite) so it can be resumed. Trials are skipped by default for the epoch loop (`evaluate_test=False`, `save_checkpoint=False`), and the final retrain writes `best_model.pt` / `results.json` to `models/checkpoints/` as usual.
+
 ## Project Structure
 
 ```plaintext

@@ -48,13 +48,7 @@ jobs:
         run: python -m data.download
 
       - name: Train model
-        run: |
-          python -m models.train \
-            --epochs 15 \
-            --batch-size 1024 \
-            --output-dim 64 \
-            --patience 4 \
-            --device cpu
+        run: python -m models.train
 
       - name: Show results
         run: cat models/checkpoints/results.json

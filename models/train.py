@@ -624,15 +624,16 @@ def print_evaluation_report(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train two-tower recommender")
-    parser.add_argument("--epochs",      type=int,   default=15)
-    parser.add_argument("--lr",          type=float, default=1e-3)
-    parser.add_argument("--batch-size",  type=int,   default=1024)
-    parser.add_argument("--output-dim",  type=int,   default=64)
-    parser.add_argument("--dropout",     type=float, default=0.2)
+    parser.add_argument("--epochs",      type=int,   default=12)
+    parser.add_argument("--lr",          type=float, default=0.004735016217785105)
+    parser.add_argument("--weight-decay", type=float,default=1.4948889584527291e-05)
+    parser.add_argument("--batch-size",  type=int,   default=512)
+    parser.add_argument("--output-dim",  type=int,   default=32)
+    parser.add_argument("--dropout",     type=float, default=0.04718178871266254)
     parser.add_argument("--patience",    type=int,   default=4)
     parser.add_argument("--device",      type=str,   default="auto")
     parser.add_argument("--loss",        type=str,   default="sampled_softmax", choices=["bce", "sampled_softmax"])
-    parser.add_argument("--tower-hidden", type=int,  default=128)
+    parser.add_argument("--tower-hidden", type=int,  default=64)
     parser.add_argument("--user-emb-dim", type=int,  default=64)
     parser.add_argument("--item-emb-dim", type=int,  default=64)
     parser.add_argument("--occ-emb-dim",  type=int,  default=16)
@@ -644,6 +645,7 @@ if __name__ == "__main__":
     train(
         epochs=args.epochs,
         lr=args.lr,
+        weight_decay=args.weight_decay,
         batch_size=args.batch_size,
         output_dim=args.output_dim,
         dropout=args.dropout,

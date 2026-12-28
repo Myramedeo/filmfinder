@@ -25,9 +25,14 @@ Usage
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
+import math
+import random
 import time
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import torch
@@ -45,6 +50,15 @@ from models.two_tower import TwoTowerModel, build_model
 from models.evaluate import compute_auc, ranking_metrics
 
 CHECKPOINT_DIR = Path(__file__).parent / "checkpoints"
+
+
+def set_seed(seed: int) -> None:
+    """Seed python, numpy and torch RNGs for reproducible runs."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
 
 # ---------------------------------------------------------------------------
@@ -206,10 +220,39 @@ def train(
     device_name: str   = "auto",
     save_dir:    Path  = CHECKPOINT_DIR,
     loss_fn:     str   = "sampled_softmax",
+    tower_hidden: int  = 128,
+    user_emb_dim: int  = 64,
+    item_emb_dim: int  = 64,
+    occ_emb_dim:  int  = 16,
+    genre_hidden: int  = 32,
+    seed:         int | None = None,
+    save_checkpoint: bool = True,
+    evaluate_test:   bool = True,
+    dataset:         dict | None = None,
+    val_max_users:   int | None = None,
+    epoch_callback:  Callable[[int, dict], bool | None] | None = None,
+    verbose:         bool = True,
 ) -> dict:
     """
     Full training run. Returns a results dict with final metrics.
+
+    Optional hooks used by models/tune.py:
+      - seed:            seed RNGs before training for comparable trials
+      - dataset:         reuse a pre-built build_dataset() dict
+      - save_checkpoint: write best_model.pt / results.json to save_dir
+      - evaluate_test:   run the final test-set evaluation report
+      - val_max_users:   cap users per validation NDCG@10 computation
+      - epoch_callback:  called with (epoch, history_entry) after every epoch;
+                         return True to stop training, or raise to abort
+      - verbose:         suppress console output
     """
+    if seed is not None:
+        set_seed(seed)
+
+    def _log(*args, **kwargs):
+        if verbose:
+            print(*args, **kwargs)
+
     # ── Device ────────────────────────────────────────────────────────────
     if device_name == "auto":
         device = (
@@ -219,19 +262,36 @@ def train(
         )
     else:
         device = torch.device(device_name)
-    print(f"Device: {device}")
+    _log(f"Device: {device}")
 
     # ── Data ──────────────────────────────────────────────────────────────
-    print("\nBuilding dataset …")
-    ds = build_dataset()
-    train_loader, val_loader, test_loader = make_loaders(ds, batch_size=batch_size)
+    if dataset is None:
+        _log("\nBuilding dataset …")
+        ds = build_dataset()
+    else:
+        ds = dataset
+
+    if verbose:
+        train_loader, val_loader, test_loader = make_loaders(ds, batch_size=batch_size)
+    else:
+        with contextlib.redirect_stdout(io.StringIO()):
+            train_loader, val_loader, test_loader = make_loaders(ds, batch_size=batch_size)
 
     # ── Model ─────────────────────────────────────────────────────────────
-    model = build_model(ds, output_dim=output_dim, dropout=dropout).to(device)
-    print(f"Loss: {loss_fn}")
+    model = build_model(
+        ds,
+        output_dim=output_dim,
+        dropout=dropout,
+        tower_hidden=tower_hidden,
+        user_emb_dim=user_emb_dim,
+        item_emb_dim=item_emb_dim,
+        occ_emb_dim=occ_emb_dim,
+        genre_hidden=genre_hidden,
+    ).to(device)
+    _log(f"Loss: {loss_fn}")
     counts = model.param_count()
-    print(f"\nModel: {counts['total']:,} parameters  "
-          f"(user tower {counts['user_tower']:,}  |  item tower {counts['item_tower']:,})")
+    _log(f"\nModel: {counts['total']:,} parameters  "
+         f"(user tower {counts['user_tower']:,}  |  item tower {counts['item_tower']:,})")
 
     catalog = build_catalog(ds, device) if loss_fn == "sampled_softmax" else None
     pos_mask = build_positive_mask(ds, device) if loss_fn == "sampled_softmax" else None
@@ -242,23 +302,27 @@ def train(
 
     # ── Training loop ─────────────────────────────────────────────────────
     save_dir = Path(save_dir)
-    save_dir.mkdir(parents=True, exist_ok=True)
     best_path = save_dir / "best_model.pt"
+    if save_checkpoint:
+        save_dir.mkdir(parents=True, exist_ok=True)
 
     best_epoch = 0
     best_metric = -float("inf")
     best_val_auc = 0.0
+    best_val_ndcg: float | None = None
+    best_state: dict | None = None
     patience_counter = 0
     history: list[dict] = []
 
     if loss_fn == "sampled_softmax":
-        print(f"\n{'Epoch':>6}  {'Train Loss':>11}  {'Val AUC':>9}  {'Val NDCG@10':>11}  {'Time':>7}  {'LR':>10}")
-        print("─" * 70)
+        _log(f"\n{'Epoch':>6}  {'Train Loss':>11}  {'Val AUC':>9}  {'Val NDCG@10':>11}  {'Time':>7}  {'LR':>10}")
+        _log("─" * 70)
     else:
-        print(f"\n{'Epoch':>6}  {'Train Loss':>11}  {'Val AUC':>9}  {'Time':>7}  {'LR':>10}")
-        print("─" * 56)
+        _log(f"\n{'Epoch':>6}  {'Train Loss':>11}  {'Val AUC':>9}  {'Time':>7}  {'LR':>10}")
+        _log("─" * 56)
 
     training_start = time.time()
+    stop_requested = False
 
     for epoch in range(1, epochs + 1):
         t0 = time.time()
@@ -282,7 +346,7 @@ def train(
                 user_features=ds["users"],
                 device=device,
                 k_values=[10],
-                max_users=None,
+                max_users=val_max_users,
                 random_state=42,
             )
             val_ndcg10 = float(
@@ -299,95 +363,124 @@ def train(
 
         marker = "  ◀ best" if selection_metric > best_metric else ""
         if loss_fn == "sampled_softmax":
-            print(
+            _log(
                 f"{epoch:>6}  {train_loss:>11.5f}  {val_auc:>9.4f}  "
                 f"{val_ndcg10:>11.4f}  {elapsed:>6.1f}s  {lr_now:>10.2e}{marker}"
             )
         else:
-            print(f"{epoch:>6}  {train_loss:>11.5f}  {val_auc:>9.4f}  {elapsed:>6.1f}s  {lr_now:>10.2e}{marker}")
+            _log(f"{epoch:>6}  {train_loss:>11.5f}  {val_auc:>9.4f}  {elapsed:>6.1f}s  {lr_now:>10.2e}{marker}")
 
         entry = {"epoch": epoch, "train_loss": train_loss, "val_auc": val_auc}
         if val_ndcg10 is not None:
             entry["val_ndcg@10"] = val_ndcg10
         history.append(entry)
 
-        # ── Checkpoint best model ─────────────────────────────────────────
+        # ── Track / checkpoint best model ─────────────────────────────────
         if selection_metric > best_metric:
             best_metric = selection_metric
             best_val_auc = val_auc
+            best_val_ndcg = val_ndcg10
             best_epoch = epoch
             patience_counter = 0
-            torch.save(
-                {
-                    "epoch":        epoch,
-                    "model_state":  model.state_dict(),
-                    "cfg":          model.cfg,
-                    "val_auc":      val_auc,
-                    "val_ndcg@10":  val_ndcg10,
-                    "user2idx":     ds["user2idx"],
-                    "item2idx":     ds["item2idx"],
-                    "idx2item":     ds["idx2item"],
-                },
-                best_path,
-            )
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            if save_checkpoint:
+                torch.save(
+                    {
+                        "epoch":        epoch,
+                        "model_state":  model.state_dict(),
+                        "cfg":          model.cfg,
+                        "val_auc":      val_auc,
+                        "val_ndcg@10":  val_ndcg10,
+                        "user2idx":     ds["user2idx"],
+                        "item2idx":     ds["item2idx"],
+                        "idx2item":     ds["idx2item"],
+                    },
+                    best_path,
+                )
         else:
             patience_counter += 1
-            if patience_counter >= patience:
-                print(f"\nEarly stopping at epoch {epoch} (no improvement for {patience} epochs).")
-                break
+
+        if epoch_callback is not None:
+            if epoch_callback(epoch, entry):
+                stop_requested = True
+
+        if not stop_requested and patience_counter >= patience:
+            _log(f"\nEarly stopping at epoch {epoch} (no improvement for {patience} epochs).")
+            break
+
+        if stop_requested:
+            break
 
     total_training_time = time.time() - training_start
 
-    print(f"\nBest val AUC: {best_val_auc:.4f}  (saved to {best_path})")
+    if best_state is not None:
+        model.load_state_dict(best_state)
+    else:
+        # No epoch improved (e.g. NaN metric): keep the final weights.
+        best_epoch = len(history)
 
-    # ── Load best weights for ranking eval ────────────────────────────────
-    ckpt = torch.load(best_path, map_location=device, weights_only=False)
-    model.load_state_dict(ckpt["model_state"])
+    if save_checkpoint:
+        _log(f"\nBest val AUC: {best_val_auc:.4f}  (saved to {best_path})")
+    else:
+        _log(f"\nBest val AUC: {best_val_auc:.4f}")
 
-    print("\nRunning ranking evaluation on test set …")
-    ranking = ranking_metrics(
-        model=model,
-        test_interactions=ds["test"],
-        train_interactions=ds["train"],
-        item_features=ds["movies"],
-        user_features=ds["users"],
-        device=device,
-        k_values=k_values,
-        max_users=None,
-        random_state=42,
-        exclude_interactions=ds["val"],
-    )
-
-    test_auc = compute_auc(model, test_loader, device)
-
-    # ── Print evaluation report ─────────────────────────────────────────
-    print_evaluation_report(
-        test_auc=test_auc,
-        ranking=ranking,
-        best_epoch=ckpt["epoch"],
-        k_values=k_values,
-        elapsed_time=total_training_time,
-    )
-
-    # Save results JSON alongside checkpoint
-    results = {
-        "best_epoch": ckpt["epoch"],
+    results: dict = {
+        "best_epoch": best_epoch,
         "best_val_auc": best_val_auc,
-        "test_auc": test_auc,
-        "evaluation_config": {
-            "k_values": k_values,
-            "max_users": None,
-            "random_state": 42,
-        },
+        "best_val_ndcg@10": best_val_ndcg,
+        "best_selection_metric": float(best_metric) if math.isfinite(best_metric) else None,
         "loss_fn": loss_fn,
-        **ranking,
         "history": history,
     }
 
-    results_path = save_dir / "results.json"
-    with open(results_path, "w") as f:
-        json.dump(results, f, indent=2)
-    print(f"\nResults saved to {results_path}")
+    # ── Final test evaluation (skipped during hyper-parameter search) ─────
+    if evaluate_test:
+        _log("\nRunning ranking evaluation on test set …")
+        ranking = ranking_metrics(
+            model=model,
+            test_interactions=ds["test"],
+            train_interactions=ds["train"],
+            item_features=ds["movies"],
+            user_features=ds["users"],
+            device=device,
+            k_values=k_values,
+            max_users=None,
+            random_state=42,
+            exclude_interactions=ds["val"],
+        )
+
+        test_auc = compute_auc(model, test_loader, device)
+
+        if verbose:
+            print_evaluation_report(
+                test_auc=test_auc,
+                ranking=ranking,
+                best_epoch=best_epoch,
+                k_values=k_values,
+                elapsed_time=total_training_time,
+            )
+
+        results = {
+            "best_epoch": best_epoch,
+            "best_val_auc": best_val_auc,
+            "test_auc": test_auc,
+            "evaluation_config": {
+                "k_values": k_values,
+                "max_users": None,
+                "random_state": 42,
+            },
+            "loss_fn": loss_fn,
+            "best_val_ndcg@10": best_val_ndcg,
+            "best_selection_metric": results["best_selection_metric"],
+            **ranking,
+            "history": history,
+        }
+
+    if save_checkpoint:
+        results_path = save_dir / "results.json"
+        with open(results_path, "w") as f:
+            json.dump(results, f, indent=2)
+        _log(f"\nResults saved to {results_path}")
 
     return results
 
@@ -531,23 +624,39 @@ def print_evaluation_report(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train two-tower recommender")
-    parser.add_argument("--epochs",      type=int,   default=15)
-    parser.add_argument("--lr",          type=float, default=1e-3)
-    parser.add_argument("--batch-size",  type=int,   default=1024)
-    parser.add_argument("--output-dim",  type=int,   default=64)
-    parser.add_argument("--dropout",     type=float, default=0.2)
+    parser.add_argument("--epochs",      type=int,   default=12)
+    parser.add_argument("--lr",          type=float, default=0.004735016217785105)
+    parser.add_argument("--weight-decay", type=float,default=1.4948889584527291e-05)
+    parser.add_argument("--batch-size",  type=int,   default=512)
+    parser.add_argument("--output-dim",  type=int,   default=32)
+    parser.add_argument("--dropout",     type=float, default=0.04718178871266254)
     parser.add_argument("--patience",    type=int,   default=4)
     parser.add_argument("--device",      type=str,   default="auto")
     parser.add_argument("--loss",        type=str,   default="sampled_softmax", choices=["bce", "sampled_softmax"])
+    parser.add_argument("--tower-hidden", type=int,  default=64)
+    parser.add_argument("--user-emb-dim", type=int,  default=64)
+    parser.add_argument("--item-emb-dim", type=int,  default=64)
+    parser.add_argument("--occ-emb-dim",  type=int,  default=16)
+    parser.add_argument("--genre-hidden", type=int,  default=32)
+    parser.add_argument("--seed",        type=int,   default=None)
+    parser.add_argument("--save-dir",    type=Path,  default=CHECKPOINT_DIR)
     args = parser.parse_args()
 
     train(
         epochs=args.epochs,
         lr=args.lr,
+        weight_decay=args.weight_decay,
         batch_size=args.batch_size,
         output_dim=args.output_dim,
         dropout=args.dropout,
         patience=args.patience,
         device_name=args.device,
         loss_fn=args.loss,
+        tower_hidden=args.tower_hidden,
+        user_emb_dim=args.user_emb_dim,
+        item_emb_dim=args.item_emb_dim,
+        occ_emb_dim=args.occ_emb_dim,
+        genre_hidden=args.genre_hidden,
+        seed=args.seed,
+        save_dir=args.save_dir,
     )
